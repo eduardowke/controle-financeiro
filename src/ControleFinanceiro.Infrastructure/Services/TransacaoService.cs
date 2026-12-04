@@ -264,4 +264,66 @@ public class TransacaoService(AppDbContext context) : ITransacaoService
         TransferenciaGrupoId = t.TransferenciaGrupoId,
         ConfiancaIA = t.ConfiancaIA
     };
+public async Task<ExtratoContaDto?> ReordenarCompensadosAsync(int contaId, ReordenarTransacoesDto dto)
+    {
+        var contaExiste = await context.Contas.AnyAsync(c => c.Id == contaId);
+        if (!contaExiste) return null;
+
+        if (dto.Itens is null || dto.Itens.Count == 0)
+            throw new ArgumentException("A lista de itens para reordenação não pode estar vazia.");
+
+        var idsInformados = dto.Itens.Select(i => i.TransacaoId).ToList();
+        if (idsInformados.Distinct().Count() != idsInformados.Count)
+            throw new ArgumentException("A lista de reordenação contém transações duplicadas.");
+
+        var compensadasConta = await context.Transacoes
+            .Where(t => t.ContaId == contaId && t.DataCompensacao.HasValue)
+            .ToListAsync();
+
+        var mapaCompensadas = compensadasConta.ToDictionary(t => t.Id);
+
+        foreach (var item in dto.Itens)
+        {
+            if (!mapaCompensadas.ContainsKey(item.TransacaoId))
+                throw new ArgumentException($"Transação {item.TransacaoId} não pertence à conta {contaId} ou não está compensada.");
+
+            var transacao = mapaCompensadas[item.TransacaoId];
+
+            if (item.DataCompensacao.HasValue)
+            {
+                transacao.DataCompensacao = item.DataCompensacao.Value.Date;
+                transacao.IsPago = true;
+            }
+
+            transacao.Ordem = item.Ordem > 0 ? item.Ordem : 1;
+        }
+
+        // Renumera sequencialmente a Ordem (1, 2, 3...) dentro de cada dia de compensação
+        // respeitando a ordem enviada pelo cliente e, em seguida, a Ordem atual / Id
+        var ordemEnvio = dto.Itens
+            .Select((item, idx) => new { item.TransacaoId, PosicaoEnvio = idx })
+            .ToDictionary(x => x.TransacaoId, x => x.PosicaoEnvio);
+
+        var gruposPorDia = compensadasConta
+            .Where(t => t.DataCompensacao.HasValue)
+            .GroupBy(t => t.DataCompensacao!.Value.Date);
+
+        foreach (var grupo in gruposPorDia)
+        {
+            var ordenadosNoDia = grupo
+                .OrderBy(t => t.Ordem > 0 ? t.Ordem : int.MaxValue)
+                .ThenBy(t => ordemEnvio.TryGetValue(t.Id, out var pos) ? pos : int.MaxValue)
+                .ThenBy(t => t.Id)
+                .ToList();
+
+            for (int i = 0; i < ordenadosNoDia.Count; i++)
+            {
+                ordenadosNoDia[i].Ordem = i + 1;
+            }
+        }
+
+        await context.SaveChangesAsync();
+
+        return await ObterExtratoPorContaAsync(contaId);
+    }
 }

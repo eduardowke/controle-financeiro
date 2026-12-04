@@ -10,6 +10,7 @@ import {
   TrendingDown,
   Pencil,
   Trash2,
+  GripVertical,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { ModalEditarTransacao } from './ModalEditarTransacao';
@@ -21,6 +22,11 @@ const formatarDataBr = (isoDate) => {
   if (!isoDate) return '—';
   const [ano, mes, dia] = isoDate.split('T')[0].split('-');
   return `${dia}/${mes}/${ano}`;
+};
+
+const normalizarDataISO = (isoDate) => {
+  if (!isoDate) return '';
+  return isoDate.split('T')[0];
 };
 
 const obterHojeISO = () => {
@@ -50,6 +56,11 @@ export function PainelConta({ contaId, onVoltar, onAtualizarDashboard }) {
 
   // Estado do Modal de Edição
   const [transacaoEditando, setTransacaoEditando] = useState(null);
+
+  // Estado de Drag-and-Drop nos lançamentos compensados
+  const [itemArrastadoId, setItemArrastadoId] = useState(null);
+  const [itemAlvoId, setItemAlvoId] = useState(null);
+  const [reordenando, setReordenando] = useState(false);
 
   const carregarExtrato = useCallback(async () => {
     setCarregando(true);
@@ -134,6 +145,92 @@ export function PainelConta({ contaId, onVoltar, onAtualizarDashboard }) {
       if (onAtualizarDashboard) onAtualizarDashboard();
     } catch (err) {
       setErro(err.message || 'Erro ao excluir lançamento.');
+    }
+  };
+
+  // --- Drag-and-Drop em Lançamentos Compensados ---
+  const handleDragStart = (e, transacaoId) => {
+    if (reordenando) return;
+    setItemArrastadoId(transacaoId);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(transacaoId));
+  };
+
+  const handleDragOver = (e, alvoId) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (itemAlvoId !== alvoId) {
+      setItemAlvoId(alvoId);
+    }
+  };
+
+  const handleDragEnd = () => {
+    setItemArrastadoId(null);
+    setItemAlvoId(null);
+  };
+
+  const handleDropCompensado = async (e, alvoTransacao) => {
+    e.preventDefault();
+    const origemId = itemArrastadoId ?? Number(e.dataTransfer.getData('text/plain'));
+    setItemArrastadoId(null);
+    setItemAlvoId(null);
+
+    if (!origemId || !alvoTransacao || origemId === alvoTransacao.id || !extrato) {
+      return;
+    }
+
+    const compensadosAtuais = [...extrato.compensados];
+    const origemIndex = compensadosAtuais.findIndex((item) => item.id === origemId);
+    const alvoIndex = compensadosAtuais.findIndex((item) => item.id === alvoTransacao.id);
+
+    if (origemIndex === -1 || alvoIndex === -1) return;
+
+    const itemMovido = { ...compensadosAtuais[origemIndex] };
+    const dataDestinoISO = normalizarDataISO(alvoTransacao.dataCompensacao);
+    const dataOrigemISO = normalizarDataISO(itemMovido.dataCompensacao);
+    const mudouData = dataDestinoISO && dataDestinoISO !== dataOrigemISO;
+
+    if (mudouData) {
+      itemMovido.dataCompensacao = dataDestinoISO;
+    }
+
+    // Remove da posição original e insere na posição do alvo
+    compensadosAtuais.splice(origemIndex, 1);
+    const novoAlvoIndex = compensadosAtuais.findIndex((item) => item.id === alvoTransacao.id);
+    compensadosAtuais.splice(novoAlvoIndex, 0, itemMovido);
+
+    // Reordena mantendo estabilidade por data de compensação e calcula Ordem sequencial por dia
+    const contadoresPorDia = {};
+    const listaComOrdem = compensadosAtuais.map((item) => {
+      const diaISO = normalizarDataISO(item.dataCompensacao);
+      contadoresPorDia[diaISO] = (contadoresPorDia[diaISO] || 0) + 1;
+      return {
+        ...item,
+        ordem: contadoresPorDia[diaISO],
+      };
+    });
+
+    const payloadItens = listaComOrdem.map((item) => ({
+      transacaoId: item.id,
+      ordem: item.ordem,
+      dataCompensacao: normalizarDataISO(item.dataCompensacao) || null,
+    }));
+
+    setErro(null);
+    setReordenando(true);
+    try {
+      const extratoAtualizado = await api.reordenarExtratoConta(contaId, payloadItens);
+      if (extratoAtualizado) {
+        setExtrato(extratoAtualizado);
+      } else {
+        await carregarExtrato();
+      }
+      if (onAtualizarDashboard) onAtualizarDashboard();
+    } catch (err) {
+      setErro(err.message || 'Erro ao reordenar lançamentos do extrato.');
+      await carregarExtrato();
+    } finally {
+      setReordenando(false);
     }
   };
 
@@ -327,11 +424,18 @@ export function PainelConta({ contaId, onVoltar, onAtualizarDashboard }) {
         </form>
       )}
 
-      {/* Extrato Compensado (com Saldo Acumulado Linha a Linha) */}
+      {/* Extrato Compensado (com Saldo Acumulado Linha a Linha e Drag-and-Drop) */}
       <div className="bloco-contas">
         <h3>
           <CheckCircle2 size={19} color="#00b37e" /> Lançamentos Compensados ({extrato.compensados.length})
         </h3>
+        {extrato.compensados.length > 1 && (
+          <p className="subtexto-tabela">
+            {reordenando
+              ? 'Salvando nova ordem e recalculando saldos...'
+              : 'Arraste uma linha para reordenar no mesmo dia ou solte sobre outra data para ajustar a compensação.'}
+          </p>
+        )}
 
         {extrato.compensados.length === 0 ? (
           <p className="texto-vazio">Nenhum lançamento compensado nesta conta.</p>
@@ -351,10 +455,29 @@ export function PainelConta({ contaId, onVoltar, onAtualizarDashboard }) {
             <tbody>
               {extrato.compensados.map((t) => {
                 const isReceita = t.tipo === 1;
+                const estaArrastando = itemArrastadoId === t.id;
+                const ehAlvo = itemAlvoId === t.id && itemArrastadoId !== t.id;
+
                 return (
-                  <tr key={t.id}>
+                  <tr
+                    key={t.id}
+                    draggable={!reordenando}
+                    onDragStart={(e) => handleDragStart(e, t.id)}
+                    onDragOver={(e) => handleDragOver(e, t.id)}
+                    onDrop={(e) => handleDropCompensado(e, t)}
+                    onDragEnd={handleDragEnd}
+                    style={{
+                      cursor: reordenando ? 'wait' : 'grab',
+                      opacity: estaArrastando ? 0.5 : 1,
+                      outline: ehAlvo ? '2px dashed #00b37e' : 'none',
+                    }}
+                  >
                     <td>{formatarDataBr(t.dataCompensacao)}</td>
-                    <td>#{t.ordem}</td>
+                    <td>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <GripVertical size={14} style={{ opacity: 0.65 }} />#{t.ordem}
+                      </span>
+                    </td>
                     <td>{t.descricao}</td>
                     <td>
                       <span className="conta-pill-tipo">{t.nomeCategoria}</span>

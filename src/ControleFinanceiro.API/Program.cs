@@ -129,6 +129,19 @@ app.MapGet("/api/contas/{id:int}/extrato", async (int id, ITransacaoService serv
     return extrato is null ? Results.NotFound("Conta não encontrada.") : Results.Ok(extrato);
 });
 
+app.MapPut("/api/contas/{id:int}/extrato/ordem", async (int id, ReordenarTransacoesDto dto, ITransacaoService service) =>
+{
+    try
+    {
+        var extratoAtualizado = await service.ReordenarCompensadosAsync(id, dto);
+        return extratoAtualizado is null ? Results.NotFound("Conta não encontrada.") : Results.Ok(extratoAtualizado);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { erro = ex.Message });
+    }
+});
+
 app.MapPut("/api/contas/{id:int}", async (int id, AtualizarContaDto dto, IContaService service) =>
 {
     try

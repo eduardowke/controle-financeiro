@@ -10,4 +10,5 @@ public interface ITransacaoService
     Task<ExtratoContaDto?> ObterExtratoPorContaAsync(int contaId);
     Task<TransacaoResponseDto?> AtualizarTransacaoAsync(int id, AtualizarTransacaoDto dto);
     Task<bool> ExcluirTransacaoAsync(int id);
+    Task<ExtratoContaDto?> ReordenarCompensadosAsync(int contaId, ReordenarTransacoesDto dto);
 }

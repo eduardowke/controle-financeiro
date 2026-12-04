@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
-import { X, Landmark, CreditCard, Wallet, TrendingUp, Sparkles } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { X, Landmark, CreditCard, Wallet, TrendingUp, Sparkles, Search } from 'lucide-react';
 import { api } from '../services/api';
 
 export function ModalCadastroConta({ aberto, onFechar, onContaSalva }) {
   const [bancos, setBancos] = useState([]);
+  const [filtroBanco, setFiltroBanco] = useState('');
   const [carregandoBancos, setCarregandoBancos] = useState(false);
 
   const [numBanco, setNumBanco] = useState('341'); // Itaú como padrão inicial
@@ -38,6 +39,26 @@ export function ModalCadastroConta({ aberto, onFechar, onContaSalva }) {
     carregarBancos();
   }, [aberto]);
 
+  const bancosFiltrados = useMemo(() => {
+    const termo = filtroBanco.trim().toLowerCase();
+    if (!termo) return bancos;
+
+    return bancos.filter(
+      (b) =>
+        String(b.numBanco || '').toLowerCase().includes(termo) ||
+        String(b.nomeReduzido || '').toLowerCase().includes(termo)
+    );
+  }, [bancos, filtroBanco]);
+
+  // Mantém numBanco sincronizado com a lista filtrada quando houver resultados
+  useEffect(() => {
+    if (bancosFiltrados.length === 0) return;
+    const existeNaLista = bancosFiltrados.some((b) => b.numBanco === numBanco);
+    if (!existeNaLista) {
+      setNumBanco(bancosFiltrados[0].numBanco);
+    }
+  }, [bancosFiltrados, numBanco]);
+
   // Sugestão inteligente de nome: "{NomeReduzido} - {PrimeiroNome}"
   useEffect(() => {
     if (nomeEditadoManualmente) return;
@@ -59,6 +80,7 @@ export function ModalCadastroConta({ aberto, onFechar, onContaSalva }) {
   const isCartaoCredito = Number(tipoConta) === 3;
 
   const limparFormulario = () => {
+    setFiltroBanco('');
     setNumBanco('341');
     setTipoConta(1);
     setTitular('');
@@ -160,22 +182,65 @@ export function ModalCadastroConta({ aberto, onFechar, onContaSalva }) {
             </div>
           </div>
 
-          {/* Instituição Bancária */}
+          {/* Instituição Bancária com Filtro de Busca */}
           <div className="form-grupo">
-            <label htmlFor="select-banco">Instituição Bancária</label>
+            <label htmlFor="input-filtro-banco">Instituição Bancária</label>
+            <div style={{ position: 'relative', marginBottom: '8px' }}>
+              <input
+                id="input-filtro-banco"
+                type="text"
+                placeholder="Filtrar por código ou nome (ex: nubank, 341, inter)..."
+                value={filtroBanco}
+                onChange={(e) => setFiltroBanco(e.target.value)}
+                disabled={carregandoBancos}
+                style={{ paddingRight: filtroBanco ? '34px' : undefined }}
+              />
+              {filtroBanco && (
+                <button
+                  type="button"
+                  onClick={() => setFiltroBanco('')}
+                  title="Limpar filtro"
+                  style={{
+                    position: 'absolute',
+                    right: '8px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    padding: '2px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+
             <select
               id="select-banco"
               value={numBanco}
               onChange={(e) => setNumBanco(e.target.value)}
-              disabled={carregandoBancos}
+              disabled={carregandoBancos || bancosFiltrados.length === 0}
               required
             >
-              {bancos.map((b) => (
-                <option key={b.numBanco} value={b.numBanco}>
-                  {b.numBanco} - {b.nomeReduzido}
-                </option>
-              ))}
+              {bancosFiltrados.length === 0 ? (
+                <option value="">Nenhum banco encontrado para "{filtroBanco}"</option>
+              ) : (
+                bancosFiltrados.map((b) => (
+                  <option key={b.numBanco} value={b.numBanco}>
+                    {b.numBanco} - {b.nomeReduzido}
+                  </option>
+                ))
+              )}
             </select>
+            {filtroBanco && (
+              <small style={{ opacity: 0.75, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <Search size={12} /> {bancosFiltrados.length} banco(s) encontrado(s)
+              </small>
+            )}
           </div>
 
           {/* Titular */}
@@ -262,7 +327,7 @@ export function ModalCadastroConta({ aberto, onFechar, onContaSalva }) {
             <button type="button" className="btn-secundario" onClick={handleFechar}>
               Cancelar
             </button>
-            <button type="submit" className="btn-primario" disabled={salvando}>
+            <button type="submit" className="btn-primario" disabled={salvando || bancosFiltrados.length === 0}>
               {salvando ? 'Salvando...' : 'Salvar Conta'}
             </button>
           </div>

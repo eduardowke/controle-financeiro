@@ -67,4 +67,9 @@ export const api = {
     request(`/transacoes/${id}`, {
       method: 'DELETE',
     }),
+  reordenarExtratoConta: (contaId, itens) =>
+    request(`/contas/${contaId}/extrato/ordem`, {
+      method: 'PUT',
+      body: JSON.stringify({ itens }),
+    }),
 };
